@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tower Defense</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #1a1a2e; color: #eee; font-family: 'Segoe UI', sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+  #app { display: flex; gap: 16px; align-items: flex-start; }
+  #gameCanvas { border: 2px solid #16213e; border-radius: 8px; cursor: crosshair; }
+  #sidebar { width: 200px; display: flex; flex-direction: column; gap: 12px; }
+  .panel { background: #16213e; border-radius: 8px; padding: 12px; border: 1px solid #0f3460; }
+  .panel h3 { color: #e94560; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+  .stat { display: flex; justify-content: space-between; font-size: 14px; margin: 4px 0; }
+  .stat span:last-child { color: #f5a623; font-weight: bold; }
+  .tower-btn { width: 100%; padding: 8px; margin: 4px 0; border: 1px solid #0f3460; border-radius: 6px; background: #0f3460; color: #eee; cursor: pointer; font-size: 13px; text-align: left; transition: all 0.2s; }
+  .tower-btn:hover { background: #1a4a8a; border-color: #4a9eff; }
+  .tower-btn.selected { background: #1a4a8a; border-color: #f5a623; }
+  .tower-btn .cost { color: #f5a623; float: right; }
+  .tower-btn .desc { font-size: 11px; color: #888; display: block; margin-top: 2px; }
+  #startBtn { width: 100%; padding: 10px; background: #e94560; border: none; border-radius: 6px; color: white; font-size: 15px; font-weight: bold; cursor: pointer; transition: background 0.2s; }
+  #startBtn:hover { background: #c73652; }
+  #startBtn:disabled { background: #555; cursor: not-allowed; }
+  #infoPanel { min-height: 80px; }
+  #infoPanel p { font-size: 12px; color: #aaa; line-height: 1.6; }
+  .upgrade-btn { width: 100%; padding: 6px; margin-top: 6px; background: #2a6a2a; border: 1px solid #4a9a4a; border-radius: 4px; color: #eee; cursor: pointer; font-size: 12px; }
+  .upgrade-btn:hover { background: #3a8a3a; }
+  #overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); display: none; justify-content: center; align-items: center; z-index: 10; }
+  #overlay.show { display: flex; }
+  .overlay-box { background: #16213e; border: 2px solid #e94560; border-radius: 12px; padding: 40px; text-align: center; }
+  .overlay-box h2 { font-size: 36px; color: #e94560; margin-bottom: 16px; }
+  .overlay-box p { font-size: 18px; color: #aaa; margin-bottom: 24px; }
+  .overlay-box button { padding: 12px 32px; background: #e94560; border: none; border-radius: 8px; color: white; font-size: 16px; font-weight: bold; cursor: pointer; }
+  .overlay-box button:hover { background: #c73652; }
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="gameCanvas" width="560" height="560"></canvas>
+  <div id="sidebar">
+    <div class="panel">
+      <h3>状态</h3>
+      <div class="stat"><span>❤️ 生命</span><span id="lives">20</span></div>
+      <div class="stat"><span>💰 金币</span><span id="gold">150</span></div>
+      <div class="stat"><span>🌊 波次</span><span id="wave">0</span></div>
+      <div class="stat"><span>⭐ 得分</span><span id="score">0</span></div>
+    </div>
+    <div class="panel">
+      <h3>建造塔</h3>
+      <button class="tower-btn" data-type="basic" onclick="selectTower('basic')">
+        🗼 基础塔 <span class="cost">50g</span>
+        <span class="desc">均衡攻速，适合前期</span>
+      </button>
+      <button class="tower-btn" data-type="sniper" onclick="selectTower('sniper')">
+        🎯 狙击塔 <span class="cost">100g</span>
+        <span class="desc">高伤害，超远射程</span>
+      </button>
+      <button class="tower-btn" data-type="splash" onclick="selectTower('splash')">
+        💥 溅射塔 <span class="cost">125g</span>
+        <span class="desc">范围伤害，克群体</span>
+      </button>
+      <button class="tower-btn" data-type="slow" onclick="selectTower('slow')">
+        ❄️ 减速塔 <span class="cost">75g</span>
+        <span class="desc">减速敌人，辅助神器</span>
+      </button>
+    </div>
+    <div class="panel" id="infoPanel">
+      <h3>信息</h3>
+      <p id="infoText">点击地图空格放置塔，点击已有塔查看升级选项。</p>
+    </div>
+    <button id="startBtn" onclick="startWave()">开始第 1 波</button>
+  </div>
+</div>
+
+<div id="overlay">
+  <div class="overlay-box">
+    <h2 id="overlayTitle">游戏结束</h2>
+    <p id="overlayMsg">你的得分：0</p>
+    <button onclick="restartGame()">重新开始</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const CELL = 40, COLS = 14, ROWS = 14;
+
+// Path definition (grid coords)
+const PATH_COORDS = [
+  [0,2],[1,2],[2,2],[3,2],[4,2],[4,3],[4,4],[4,5],[4,6],
+  [5,6],[6,6],[7,6],[7,5],[7,4],[7,3],[7,2],[8,2],[9,2],
+  [10,2],[10,3],[10,4],[10,5],[10,6],[10,7],[10,8],[10,9],
+  [9,9],[8,9],[7,9],[6,9],[5,9],[4,9],[4,10],[4,11],
+  [5,11],[6,11],[7,11],[8,11],[9,11],[10,11],[11,11],[12,11],[13,11]
+];
+
+const PATH_SET = new Set(PATH_COORDS.map(([c,r]) => `${c},${r}`));
+
+const TOWER_DEFS = {
+  basic:  { name:'基础塔', color:'#4a9eff', cost:50,  dmg:20,  range:3,   rate:1.2, splash:0,   slow:0,   emoji:'🗼' },
+  sniper: { name:'狙击塔', color:'#ff6b6b', cost:100, dmg:80,  range:5.5, rate:0.5, splash:0,   slow:0,   emoji:'🎯' },
+  splash: { name:'溅射塔', color:'#ffd93d', cost:125, dmg:30,  range:2.5, rate:0.8, splash:1.2, slow:0,   emoji:'💥' },
+  slow:   { name:'减速塔', color:'#6bcfff', cost:75,  dmg:5,   range:3,   rate:1.0, splash:0,   slow:0.5, emoji:'❄️' },
+};
+
+const UPGRADE_COST = [75, 150, 300];
+
+let state = {};
+
+function initState() {
+  state = {
+    gold: 150, lives: 20, wave: 0, score: 0,
+    towers: [], enemies: [], bullets: [],
+    selectedType: null, selectedTower: null,
+    waveActive: false, spawnQueue: [], spawnTimer: 0,
+    gameOver: false, victory: false,
+  };
+}
+
+function selectTower(type) {
+  state.selectedType = state.selectedType === type ? null : type;
+  state.selectedTower = null;
+  document.querySelectorAll('.tower-btn').forEach(b => b.classList.remove('selected'));
+  if (state.selectedType) {
+    document.querySelector(`[data-type="${type}"]`).classList.add('selected');
+    const d = TOWER_DEFS[type];
+    setInfo(`${d.emoji} ${d.name}<br>费用: ${d.cost}g | 伤害: ${d.dmg}<br>射程: ${d.range} | 攻速: ${d.rate}/s`);
+  } else {
+    setInfo('点击地图空格放置塔，点击已有塔查看升级选项。');
+  }
+}
+
+function setInfo(html) {
+  document.getElementById('infoText').innerHTML = html;
+}
+
+function startWave() {
+  if (state.waveActive || state.gameOver) return;
+  state.wave++;
+  state.waveActive = true;
+  document.getElementById('startBtn').disabled = true;
+
+  const count = 8 + state.wave * 4;
+  const hp = 60 + state.wave * 30;
+  const speed = 0.8 + state.wave * 0.05;
+  state.spawnQueue = [];
+  for (let i = 0; i < count; i++) {
+    const isBoss = (i === count - 1) && state.wave % 5 === 0;
+    state.spawnQueue.push({ hp: isBoss ? hp * 5 : hp, speed: isBoss ? speed * 0.6 : speed, isBoss });
+  }
+  state.spawnTimer = 0;
+  updateUI();
+}
+
+function spawnEnemy(def) {
+  const [sc, sr] = PATH_COORDS[0];
+  state.enemies.push({
+    x: sc * CELL + CELL/2, y: sr * CELL + CELL/2,
+    pathIdx: 0,
+    hp: def.hp, maxHp: def.hp,
+    speed: def.speed * CELL,
+    isBoss: def.isBoss,
+    slow: 0,
+    id: Math.random(),
+  });
+}
+
+function updateUI() {
+  document.getElementById('lives').textContent = state.lives;
+  document.getElementById('gold').textContent = state.gold;
+  document.getElementById('wave').textContent = state.wave;
+  document.getElementById('score').textContent = state.score;
+  if (!state.waveActive) {
+    const btn = document.getElementById('startBtn');
+    btn.disabled = false;
+    btn.textContent = `开始第 ${state.wave + 1} 波`;
+  }
+}
+
+canvas.addEventListener('click', e => {
+  if (state.gameOver) return;
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const col = Math.floor(mx / CELL), row = Math.floor(my / CELL);
+  if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return;
+
+  // Check if clicking existing tower
+  const existing = state.towers.find(t => t.col === col && t.row === row);
+  if (existing) {
+    state.selectedType = null;
+    state.selectedTower = existing;
+    document.querySelectorAll('.tower-btn').forEach(b => b.classList.remove('selected'));
+    showTowerInfo(existing);
+    return;
+  }
+
+  // Place tower
+  if (state.selectedType && !PATH_SET.has(`${col},${row}`)) {
+    const def = TOWER_DEFS[state.selectedType];
+    if (state.gold >= def.cost) {
+      state.gold -= def.cost;
+      state.towers.push({
+        col, row, type: state.selectedType,
+        x: col * CELL + CELL/2, y: row * CELL + CELL/2,
+        level: 1, cooldown: 0,
+        ...JSON.parse(JSON.stringify(def)),
+      });
+      updateUI();
+    } else {
+      setInfo('💸 金币不足！');
+    }
+  } else {
+    state.selectedTower = null;
+    setInfo('点击地图空格放置塔，点击已有塔查看升级选项。');
+  }
+});
+
+function showTowerInfo(tower) {
+  const lvl = tower.level;
+  const upgCost = lvl < 4 ? UPGRADE_COST[lvl - 1] : null;
+  let html = `${tower.emoji} ${tower.name} Lv.${lvl}<br>伤害: ${tower.dmg} | 射程: ${tower.range.toFixed(1)}<br>`;
+  if (upgCost) {
+    html += `<button class="upgrade-btn" onclick="upgradeTower()">升级 → Lv.${lvl+1} (${upgCost}g)</button>`;
+  } else {
+    html += `<span style="color:#f5a623">已满级</span>`;
+  }
+  setInfo(html);
+}
+
+function upgradeTower() {
+  const t = state.selectedTower;
+  if (!t || t.level >= 4) return;
+  const cost = UPGRADE_COST[t.level - 1];
+  if (state.gold < cost) { setInfo('💸 金币不足！'); return; }
+  state.gold -= cost;
+  t.level++;
+  t.dmg = Math.round(t.dmg * 1.5);
+  t.range *= 1.15;
+  t.rate *= 1.2;
+  updateUI();
+  showTowerInfo(t);
+}
+
+function getPathPos(idx) {
+  if (idx >= PATH_COORDS.length) return null;
+  const [c, r] = PATH_COORDS[idx];
+  return { x: c * CELL + CELL/2, y: r * CELL + CELL/2 };
+}
+
+let lastTime = 0;
+function gameLoop(ts) {
+  const dt = Math.min((ts - lastTime) / 1000, 0.05);
+  lastTime = ts;
+  if (!state.gameOver) update(dt);
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+function update(dt) {
+  // Spawn enemies
+  if (state.spawnQueue.length > 0) {
+    state.spawnTimer -= dt;
+    if (state.spawnTimer <= 0) {
+      spawnEnemy(state.spawnQueue.shift());
+      state.spawnTimer = 0.6;
+    }
+  }
+
+  // Move enemies
+  for (const e of state.enemies) {
+    const spd = e.slow > 0 ? e.speed * 0.4 : e.speed;
+    if (e.slow > 0) e.slow -= dt;
+    let remaining = spd * dt;
+    while (remaining > 0 && e.pathIdx < PATH_COORDS.length - 1) {
+      const next = getPathPos(e.pathIdx + 1);
+      const dx = next.x - e.x, dy = next.y - e.y;
+      const dist = Math.sqrt(dx*dx + dy*dy);
+      if (dist <= remaining) {
+        e.x = next.x; e.y = next.y;
+        e.pathIdx++;
+        remaining -= dist;
+      } else {
+        e.x += dx/dist * remaining;
+        e.y += dy/dist * remaining;
+        remaining = 0;
+      }
+    }
+    if (e.pathIdx >= PATH_COORDS.length - 1) {
+      e.hp = 0;
+      state.lives--;
+      if (state.lives <= 0) { triggerGameOver(); return; }
+    }
+  }
+  state.enemies = state.enemies.filter(e => e.hp > 0);
+
+  // Towers shoot
+  for (const t of state.towers) {
+    t.cooldown -= dt;
+    if (t.cooldown > 0) continue;
+    const rangePx = t.range * CELL;
+    // Find target (first enemy in range by path progress)
+    let target = null;
+    let bestIdx = -1;
+    for (const e of state.enemies) {
+      const dx = e.x - t.x, dy = e.y - t.y;
+      if (dx*dx + dy*dy <= rangePx*rangePx && e.pathIdx > bestIdx) {
+        target = e; bestIdx = e.pathIdx;
+      }
+    }
+    if (!target) continue;
+    t.cooldown = 1 / t.rate;
+    if (t.splash > 0) {
+      // Splash damage
+      const splashPx = t.splash * CELL;
+      for (const e of state.enemies) {
+        const dx = e.x - target.x, dy = e.y - target.y;
+        if (dx*dx + dy*dy <= splashPx*splashPx) {
+          e.hp -= t.dmg;
+          if (e.hp <= 0) { state.gold += 10; state.score += 10; }
+        }
+      }
+      state.bullets.push({ x: t.x, y: t.y, tx: target.x, ty: target.y, splash: true, life: 0.15 });
+    } else {
+      state.bullets.push({ x: t.x, y: t.y, ex: target.x, ey: target.y, target, dmg: t.dmg, slow: t.slow, speed: 400, life: 1 });
+      if (t.slow > 0) {
+        // Slow bullet hits immediately for simplicity
+        target.slow = 1.5;
+        target.hp -= t.dmg;
+        if (target.hp <= 0) { state.gold += 10; state.score += 10; }
+      } else {
+        target.hp -= t.dmg;
+        if (target.hp <= 0) { state.gold += 10; state.score += 10; }
+      }
+    }
+  }
+  state.enemies = state.enemies.filter(e => e.hp > 0);
+
+  // Bullets (visual only now, damage applied immediately)
+  state.bullets = state.bullets.filter(b => { b.life -= dt; return b.life > 0; });
+
+  // Check wave complete
+  if (state.waveActive && state.spawnQueue.length === 0 && state.enemies.length === 0) {
+    state.waveActive = false;
+    state.gold += 25 + state.wave * 5;
+    updateUI();
+    if (state.wave >= 20) { triggerVictory(); return; }
+  }
+}
+
+function triggerGameOver() {
+  state.gameOver = true;
+  document.getElementById('overlayTitle').textContent = '游戏结束';
+  document.getElementById('overlayMsg').textContent = `你坚持到了第 ${state.wave} 波，得分：${state.score}`;
+  document.getElementById('overlay').classList.add('show');
+}
+
+function triggerVictory() {
+  state.gameOver = true;
+  document.getElementById('overlayTitle').textContent = '🎉 胜利！';
+  document.getElementById('overlayMsg').textContent = `通关！最终得分：${state.score}`;
+  document.getElementById('overlay').classList.add('show');
+}
+
+function restartGame() {
+  document.getElementById('overlay').classList.remove('show');
+  initState();
+  updateUI();
+  document.getElementById('startBtn').textContent = '开始第 1 波';
+  document.getElementById('startBtn').disabled = false;
+  setInfo('点击地图空格放置塔，点击已有塔查看升级选项。');
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Background grid
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const isPath = PATH_SET.has(`${c},${r}`);
+      ctx.fillStyle = isPath ? '#3d2b1f' : '#1e3a2f';
+      ctx.fillRect(c*CELL, r*CELL, CELL, CELL);
+      ctx.strokeStyle = '#0a1a12';
+      ctx.lineWidth = 0.5;
+      ctx.strokeRect(c*CELL, r*CELL, CELL, CELL);
+    }
+  }
+
+  // Path highlight
+  ctx.strokeStyle = '#6b4c2a';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  PATH_COORDS.forEach(([c,r], i) => {
+    const x = c*CELL+CELL/2, y = r*CELL+CELL/2;
+    i === 0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+
+  // Start/End markers
+  const [sc,sr] = PATH_COORDS[0];
+  const [ec,er] = PATH_COORDS[PATH_COORDS.length-1];
+  ctx.fillStyle = '#4aff4a';
+  ctx.font = '20px serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('▶', sc*CELL+CELL/2, sr*CELL+CELL/2);
+  ctx.fillStyle = '#ff4a4a';
+  ctx.fillText('⚑', ec*CELL+CELL/2, er*CELL+CELL/2);
+
+  // Tower range preview
+  if (state.selectedTower) {
+    const t = state.selectedTower;
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, t.range * CELL, 0, Math.PI*2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.05)';
+    ctx.fill();
+  }
+
+  // Towers
+  for (const t of state.towers) {
+    const isSelected = state.selectedTower === t;
+    // Base
+    ctx.fillStyle = isSelected ? '#fff' : '#2a2a4a';
+    ctx.beginPath();
+    ctx.roundRect(t.col*CELL+4, t.row*CELL+4, CELL-8, CELL-8, 4);
+    ctx.fill();
+    // Color ring
+    ctx.strokeStyle = t.color;
+    ctx.lineWidth = isSelected ? 3 : 2;
+    ctx.stroke();
+    // Emoji
+    ctx.font = '18px serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(t.emoji, t.x, t.y);
+    // Level dots
+    if (t.level > 1) {
+      for (let i = 0; i < t.level - 1; i++) {
+        ctx.beginPath();
+        ctx.arc(t.col*CELL + 8 + i*7, t.row*CELL + CELL - 6, 3, 0, Math.PI*2);
+        ctx.fillStyle = '#f5a623';
+        ctx.fill();
+      }
+    }
+  }
+
+  // Bullets
+  for (const b of state.bullets) {
+    if (b.splash) {
+      ctx.beginPath();
+      ctx.arc(b.tx, b.ty, 20 * (1 - b.life/0.15), 0, Math.PI*2);
+      ctx.strokeStyle = `rgba(255,200,50,${b.life/0.15})`;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(b.x + (b.ex-b.x)*(1-b.life), b.y + (b.ey-b.y)*(1-b.life), 4, 0, Math.PI*2);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+    }
+  }
+
+  // Enemies
+  for (const e of state.enemies) {
+    const r = e.isBoss ? 16 : 10;
+    // Shadow
+    ctx.beginPath();
+    ctx.ellipse(e.x, e.y+r+2, r*0.8, 4, 0, 0, Math.PI*2);
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fill();
+    // Body
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, r, 0, Math.PI*2);
+    const hpRatio = e.hp / e.maxHp;
+    ctx.fillStyle = e.slow > 0 ? '#6bcfff' : (e.isBoss ? '#ff4444' : `hsl(${hpRatio*120},80%,50%)`);
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // HP bar
+    const bw = r*2.5, bh = 4;
+    const bx = e.x - bw/2, by = e.y - r - 8;
+    ctx.fillStyle = '#333';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = hpRatio > 0.5 ? '#4aff4a' : hpRatio > 0.25 ? '#ffaa00' : '#ff4444';
+    ctx.fillRect(bx, by, bw * hpRatio, bh);
+    // Boss label
+    if (e.isBoss) {
+      ctx.font = 'bold 10px sans-serif';
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('BOSS', e.x, e.y);
+    }
+  }
+
+  // Hover highlight for placement
+  // (handled by cursor style)
+}
+
+initState();
+updateUI();
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
